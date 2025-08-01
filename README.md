@@ -1,20 +1,30 @@
-# SQL Server API
+# Email Extractor API Server
 
-Express server with MS SQL Server connectivity using Hono framework.
+A high-performance REST API server built with Hono framework for SQL Server database operations
 
-## Setup
 
-1. Install dependencies:
+
+## Quick Start
+
+### Prerequisites
+- [Bun](https://bun.sh/) runtime
+- SQL Server database access
+
+### Installation
+
+1. **Clone and install dependencies:**
 ```bash
+git clone <repository-url>
+cd server
 bun install
 ```
 
-2. Create `.env` file:
+2. **Configure environment:**
 ```bash
 cp env.example .env
 ```
 
-3. Update `.env` file with your database credentials:
+3. **Update `.env` with your database credentials:**
 ```env
 # Database Configuration
 DB_USER=dotuser
@@ -26,25 +36,21 @@ DB_SERVER=103.7.4.146
 PORT=3000
 ```
 
-4. Start server:
+4. **Start the server:**
 ```bash
 bun run dev
 ```
 
-## Environment Variables
+The server will start on `http://localhost:3000`
 
-- `DB_USER`: Database username (default: dotuser)
-- `DB_PASSWORD`: Database password
-- `DB_NAME`: Database name
-- `DB_SERVER`: Database server IP (default: 103.7.4.146)
-- `PORT`: Server port (default: 3000)
+## API Reference
 
-## API Endpoints
+### Core Endpoints
 
-### POST /api/data
-Insert data into a table.
+#### `POST /api/data`
+Insert a single record into any table.
 
-**Request:**
+**Request Body:**
 ```json
 {
   "table": "users",
@@ -64,15 +70,52 @@ Insert data into a table.
 }
 ```
 
-### POST /api/query
-Execute custom SQL queries.
+#### `POST /api/batch-insert` 
+Insert multiple records efficiently using database transactions.
 
-**Request:**
+**Request Body:**
 ```json
 {
-  "query": "SELECT * FROM users WHERE age > @minAge",
+  "table": "users",
+  "data": [
+    {
+      "name": "John Doe",
+      "email": "john@example.com",
+      "age": 30
+    },
+    {
+      "name": "Jane Smith",
+      "email": "jane@example.com",
+      "age": 25
+    },
+    {
+      "name": "Bob Wilson",
+      "email": "bob@example.com",
+      "age": 35
+    }
+  ]
+}
+```
+
+**Response:**
+```json
+{
+  "message": "Batch insert completed successfully",
+  "rowsAffected": 3,
+  "recordsInserted": 3
+}
+```
+
+#### `POST /api/query`
+Execute custom SQL queries with parameterized inputs.
+
+**Request Body:**
+```json
+{
+  "query": "SELECT * FROM users WHERE age > @minAge AND status = @status",
   "params": {
-    "minAge": 25
+    "minAge": 25,
+    "status": "active"
   }
 }
 ```
@@ -85,52 +128,49 @@ Execute custom SQL queries.
       "id": 1,
       "name": "John Doe",
       "email": "john@example.com",
-      "age": 30
+      "age": 30,
+      "status": "active"
     }
   ],
   "rowsAffected": 1
 }
 ```
 
-### GET /api/health
-Check server and database status.
 
-**Response:**
-```json
-{
-  "status": "OK",
-  "database": "Connected"
-}
-```
+## Email Management Examples
 
-## Complete Example: Posting Array of Emails
+### Database Setup
 
-### 1. Create Database Table
-First, create a table to store emails:
+Create the emails table:
 
 ```sql
 CREATE TABLE emails (
     id INT IDENTITY(1,1) PRIMARY KEY,
-    email VARCHAR(255) NOT NULL,
+    email VARCHAR(255) NOT NULL UNIQUE,
     source VARCHAR(100),
     extracted_date DATETIME DEFAULT GETDATE(),
-    status VARCHAR(50) DEFAULT 'active'
+    status VARCHAR(50) DEFAULT 'active',
+    metadata NVARCHAR(MAX) -- For additional data as JSON
 );
+
+-- Create index for better performance
+CREATE INDEX idx_emails_source ON emails(source);
+CREATE INDEX idx_emails_status ON emails(status);
 ```
 
-### 2. Post Single Email
+### Single Email Insert
+
 ```javascript
 const response = await fetch('http://localhost:3000/api/data', {
   method: 'POST',
-  headers: {
-    'Content-Type': 'application/json'
-  },
+  headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
     table: 'emails',
     data: {
       email: 'john.doe@example.com',
       source: 'website_contact',
-      status: 'active'
+      status: 'active',
+      metadata: JSON.stringify({ page: '/contact', timestamp: new Date() })
     }
   })
 });
@@ -139,37 +179,7 @@ const result = await response.json();
 console.log(result);
 ```
 
-### 3. Post Multiple Emails (Batch Insert)
-For multiple emails, you can use the query endpoint with a batch insert:
-
-```javascript
-const response = await fetch('http://localhost:3000/api/query', {
-  method: 'POST',
-  headers: {
-    'Content-Type': 'application/json'
-  },
-  body: JSON.stringify({
-    query: 'INSERT INTO emails (email, source, status) VALUES (@email1, @source1, @status1), (@email2, @source2, @status2), (@email3, @source3, @status3)',
-    params: {
-      email1: 'john.doe@example.com',
-      source1: 'website_contact',
-      status1: 'active',
-      email2: 'jane.smith@example.com',
-      source2: 'newsletter_signup',
-      status2: 'active',
-      email3: 'bob.wilson@example.com',
-      source3: 'contact_form',
-      status3: 'active'
-    }
-  })
-});
-
-const result = await response.json();
-console.log(result);
-```
-
-### 4. Post Array of Emails (Using Loop)
-For a dynamic array of emails, you can use JavaScript/Node.js:
+### Batch Email Insert
 
 ```javascript
 const emails = [
@@ -180,90 +190,75 @@ const emails = [
   { email: "charlie.brown@example.com", source: "referral" }
 ];
 
-// Post each email individually
-for (const emailData of emails) {
-  const response = await fetch('http://localhost:3000/api/data', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      table: 'emails',
-      data: {
-        ...emailData,
-        status: 'active'
-      }
-    })
-  });
-  
-  const result = await response.json();
-  console.log(`Inserted: ${emailData.email}`, result);
-}
-```
-
-### 5. Retrieve All Emails
-```javascript
-const response = await fetch('http://localhost:3000/api/query', {
+const response = await fetch('http://localhost:3000/api/batch-insert', {
   method: 'POST',
-  headers: {
-    'Content-Type': 'application/json'
-  },
+  headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
-    query: 'SELECT * FROM emails ORDER BY extracted_date DESC'
+    table: 'emails',
+    data: emails.map(email => ({
+      ...email,
+      status: 'active',
+      metadata: JSON.stringify({ extracted_at: new Date().toISOString() })
+    }))
   })
 });
 
 const result = await response.json();
-console.log(result.data);
+console.log(`Inserted ${result.recordsInserted} emails`);
 ```
 
-### 6. Search Emails by Source
+### Query Examples
+
 ```javascript
 const response = await fetch('http://localhost:3000/api/query', {
   method: 'POST',
-  headers: {
-    'Content-Type': 'application/json'
-  },
+  headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
-    query: 'SELECT * FROM emails WHERE source = @source',
-    params: {
-      source: 'website_contact'
-    }
+    query: 'SELECT * FROM emails WHERE status = @status ORDER BY extracted_date DESC',
+    params: { status: 'active' }
   })
 });
-
-const result = await response.json();
-console.log(result.data);
-```
-
-### 7. Count Total Emails
-```javascript
-const response = await fetch('http://localhost:3000/api/query', {
-  method: 'POST',
-  headers: {
-    'Content-Type': 'application/json'
-  },
-  body: JSON.stringify({
-    query: 'SELECT COUNT(*) as total_emails FROM emails WHERE status = @status',
-    params: {
-      status: 'active'
-    }
-  })
-});
-
-const result = await response.json();
-console.log(`Total emails: ${result.data[0].total_emails}`);
 ```
 
 ## Error Handling
-The API returns appropriate error messages:
-- `400`: Invalid request data
-- `500`: Database connection or query errors
 
-Example error response:
+The API provides detailed error responses:
+
+**400 Bad Request:**
+```json
+{
+  "error": "Table name and data array are required"
+}
+```
+
+**500 Internal Server Error:**
 ```json
 {
   "error": "Failed to insert data",
   "details": "Invalid column name 'invalid_column'"
 }
 ```
+
+## Environment Variables
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `DB_USER` | Database username | `dotuser` |
+| `DB_PASSWORD` | Database password | - |
+| `DB_NAME` | Database name | - |
+| `DB_SERVER` | Database server IP | `103.7.4.146` |
+| `PORT` | Server port | `3000` |
+
+## Development
+
+### Available Scripts
+
+```bash
+bun run dev          # Start development server
+bun run build        # Build for production
+bun run start        # Start production server
+```
+
+
+
+
